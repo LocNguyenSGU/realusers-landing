@@ -10,6 +10,11 @@ const langs = (alts: Partial<Record<Locale, string>>) => {
   return l ? { languages: l } : undefined
 }
 
+// Làm mới theo giờ bên cạnh việc làm mới theo sự kiện (hook revalidate). Trên production, bài đăng bằng lịch hẹn
+// (cron) làm mới được các trang blog nhưng sitemap vẫn đứng yên từ lần deploy (gặp 29-30/11). Có hạn 10 phút
+// thì dù cơ chế theo sự kiện hụt, sitemap cũng tự cập nhật.
+export const revalidate = 600
+
 // Đọc thẳng từ DB: bài mới đăng/sửa thì hook revalidate làm mới file này, lastmod là giờ sửa thật.
 // Mỗi ngôn ngữ một dòng, kèm link sang bản dịch (hreflang) khi bài đã được dịch.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
