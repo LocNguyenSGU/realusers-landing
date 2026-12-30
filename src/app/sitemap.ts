@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next'
 
 import { DEFAULT_LOCALE, LOCALES, pathsFor, type Locale } from '@/i18n'
-import { getAllPublishedSlugs, getAuthors, getCategories, getCategoryAlternates, getPostAlternates } from '@/lib/data'
+import { getAllPublishedSlugs, getAuthors, getCategories } from '@/lib/data'
 import { languageAlternates } from '@/lib/seo'
 import { absoluteUrl } from '@/lib/site'
 
@@ -15,8 +15,18 @@ const langs = (alts: Partial<Record<Locale, string>>) => {
 // thì dù cơ chế theo sự kiện hụt, sitemap cũng tự cập nhật.
 export const revalidate = 600
 
+/** Gom đường dẫn của cùng một bài/chuyên mục ở mọi ngôn ngữ theo id, để khai hreflang mà không phải hỏi DB lại. */
+function alternatesById(perLocale: { locale: Locale; paths: { id: number; path: string }[] }[]) {
+  const byId = new Map<number, Partial<Record<Locale, string>>>()
+  for (const { locale, paths } of perLocale) {
+    for (const { id, path } of paths) byId.set(id, { ...byId.get(id), [locale]: path })
+  }
+  return byId
+}
+
 // Đọc thẳng từ DB: bài mới đăng/sửa thì hook revalidate làm mới file này, lastmod là giờ sửa thật.
 // Mỗi ngôn ngữ một dòng, kèm link sang bản dịch (hreflang) khi bài đã được dịch.
+// Số câu hỏi DB không được tăng theo số bài: hỏi từng bài một từng làm build Vercel quá 60 giây và hỏng (22/12).
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Landing có đủ mọi ngôn ngữ (file tĩnh public/landing*.html), nên luôn khai đủ và trỏ chéo nhau.
   const homeAlts = Object.fromEntries(LOCALES.map((l) => [l, pathsFor(l).home]))
@@ -28,9 +38,24 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }))
   const blogAlts = Object.fromEntries(LOCALES.map((l) => [l, pathsFor(l).blog]))
 
-  for (const locale of LOCALES) {
+  const data = await Promise.all(
+    LOCALES.map(async (locale) => {
+      const [posts, categories, authors] = await Promise.all([getAllPublishedSlugs(locale), getCategories(locale), getAuthors(locale)])
+      return { locale, posts, categories: categories.filter((c) => c.slug), authors }
+    }),
+  )
+  const postAlts = alternatesById(
+    data.map(({ locale, posts }) => ({ locale, paths: posts.map((x) => ({ id: x.id, path: pathsFor(locale).post(x.slug) })) })),
+  )
+  const categoryAlts = alternatesById(
+    data.map(({ locale, categories }) => ({
+      locale,
+      paths: categories.map((c) => ({ id: c.id, path: pathsFor(locale).category(c.slug as string) })),
+    })),
+  )
+
+  for (const { locale, posts, categories, authors } of data) {
     const p = pathsFor(locale)
-    const [posts, categories, authors] = await Promise.all([getAllPublishedSlugs(locale), getCategories(locale), getAuthors(locale)])
     if (locale !== DEFAULT_LOCALE && posts.length === 0) continue
     const latest = posts.reduce<string | undefined>((max, x) => (!max || x.updatedAt > max ? x.updatedAt : max), undefined)
     out.push({ url: absoluteUrl(p.blog), lastModified: latest, changeFrequency: 'daily', priority: 0.8, alternates: langs(blogAlts) })
@@ -40,7 +65,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: post.updatedAt,
         changeFrequency: 'monthly',
         priority: 0.7,
-        alternates: langs(await getPostAlternates(post.id)),
+        alternates: langs(postAlts.get(post.id) ?? {}),
       })
     }
     for (const c of categories.filter((c) => c.count > 0)) {
@@ -48,7 +73,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         url: absoluteUrl(p.category(c.slug as string)),
         changeFrequency: 'weekly',
         priority: 0.5,
-        alternates: langs(await getCategoryAlternates(c.id)),
+        alternates: langs(categoryAlts.get(c.id) ?? {}),
       })
     }
     for (const a of authors) {
