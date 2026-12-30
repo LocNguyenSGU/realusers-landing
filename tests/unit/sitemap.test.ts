@@ -7,7 +7,7 @@ const data = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/data', () => data)
 
-import sitemap from '@/app/sitemap'
+import sitemap, { dynamic } from '@/app/sitemap'
 
 const COUNT = 200
 const updatedAt = '2026-12-30T00:00:00.000Z'
@@ -26,6 +26,10 @@ beforeEach(() => {
 })
 
 describe('sitemap', () => {
+  it('không dựng sẵn lúc build, bài mới có mặt ngay', () => {
+    expect(dynamic).toBe('force-dynamic')
+  })
+
   it('có đủ mọi bài, số lượt hỏi DB không tăng theo số bài', async () => {
     const urls = (await sitemap()).map((x) => x.url)
     expect(urls.filter((u) => u.includes('/blog/vi-bai-'))).toHaveLength(COUNT)
